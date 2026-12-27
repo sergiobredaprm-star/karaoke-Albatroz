@@ -75,6 +75,7 @@ function renderConnected() {
       <button class="btn btn-ghost" id="phone-score-btn" onclick="togglePhoneScore()" style="padding:8px 12px;font-size:.8rem">🎤 Dar nota pelo meu celular</button>
     </div>
     <div id="phone-score-status" style="font-size:.78rem;color:var(--sub);margin-top:6px"></div>`;
+  updateHostHome();
 }
 // Nota pelo microfone do celular conectado: presença de voz + estabilidade
 // de afinação. Sem melodia de referência do YouTube, é nota aproximada.
@@ -123,6 +124,7 @@ async function loadServerInfo() {
     const r = await fetch('/api/server-info');
     if (r.ok) {
       serverInfo = await r.json();
+      updateHostHome();
     }
   } catch (e) {
     console.error('Falha ao obter info do servidor:', e);
@@ -133,7 +135,10 @@ renderSingersDatalist();
 
 // ── Tabs ──────────────────────────────────────────────────────────
 function switchTab(tab) {
-  ['busca','conectados','lista','historico','disputa','ranking'].forEach(t => {
+  // Telão não tem busca; celular não tem a tela do telão
+  if (tab === 'busca' && !isRemoteMode) tab = 'telao';
+  if (tab === 'telao' && isRemoteMode) tab = 'busca';
+  ['telao','busca','conectados','lista','historico','disputa','ranking'].forEach(t => {
     const panel = document.getElementById('tab-' + t);
     const btn   = document.getElementById('tab-btn-' + t);
     if (!panel || !btn) return;
@@ -429,27 +434,30 @@ async function startKaraoke() {
   hideErr();
   // Cantor (controle remoto) não inicia: só o telão comanda a tela
   if (isRemoteMode && !weAreHost) { showErr('📱 Você está como cantor: quem inicia é o telão. Sua música já está na fila!'); return; }
-  
-  // Solicita tela cheia imediatamente no clique do usuário
-  const playerWrap = document.getElementById('player-wrap');
-  if (playerWrap && playerWrap.requestFullscreen && !document.fullscreenElement) {
-    playerWrap.requestFullscreen().catch(e => console.log('Fullscreen negado:', e));
-  }
-  
+
   let artist = document.getElementById('inp-artist').value.trim();
   let track  = document.getElementById('inp-track').value.trim();
   let url    = document.getElementById('inp-url').value.trim();
-  
+
+  // Valida ANTES da tela cheia: fila vazia/sem música não vira tela preta
   if (!url) {
     if (playlistQueue.length > 0) {
       playNextInQueue();
       return;
     }
-    showErr('⚠️ Busque e selecione uma música no YouTube primeiro!');
+    exitPlayerFullscreen();
+    updateHostHome();
+    showErr('⚠️ Aguardando músicas na fila — peça pelo celular no QR Code!');
     return;
   }
   const vid = extractVideoId(url);
-  if (!vid) { showErr('⚠️ URL inválida. Copie a URL completa do YouTube.'); return; }
+  if (!vid) { exitPlayerFullscreen(); showErr('⚠️ URL inválida. Copie a URL completa do YouTube.'); return; }
+
+  // Solicita tela cheia no clique do usuário, já com música confirmada
+  const playerWrap = document.getElementById('player-wrap');
+  if (playerWrap && playerWrap.requestFullscreen && !document.fullscreenElement) {
+    playerWrap.requestFullscreen().catch(e => console.log('Fullscreen negado:', e));
+  }
 
   setStartBtn('⏳ Carregando letras...', true);
   lyrics = (artist && track) ? await fetchLyrics(artist, track) : null;
@@ -460,7 +468,7 @@ async function startKaraoke() {
   syncOffset = 0; document.getElementById('offset-val').textContent = '0.0s';
 
   let w = 0; while(!ytReady && w < 5000) { await new Promise(r=>setTimeout(r,100)); w+=100; }
-  if (!ytReady) { showErr('⚠️ Falha ao carregar API do YouTube. Verifique sua conexão.'); setStartBtn('🎵 Iniciar Karaokê'); return; }
+  if (!ytReady) { exitPlayerFullscreen(); showErr('⚠️ Falha ao carregar API do YouTube. Verifique sua conexão.'); setStartBtn('🎵 Iniciar Karaokê'); return; }
 
   if (ytPlayer) {
     try { ytPlayer.destroy(); } catch(e) {}
@@ -1112,6 +1120,7 @@ async function toggleRemoteMode() {
     const startBtn = document.getElementById('start-btn');
     if (startBtn) startBtn.style.display = 'flex';
     startHostPing();
+    applyHostView(true);
   } else {
     try { await fetch('/api/host', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'release', sessionId: hostSessionId }) }); } catch(e) {}
     
@@ -1127,7 +1136,94 @@ async function toggleRemoteMode() {
       clearInterval(hostPingInterval);
       hostPingInterval = null;
     }
+    applyHostView(true);
   }
+}
+
+// ── Tela inicial do telão (27/12/2026) ─────────────────────────────
+// TV como telão: sem campos de busca, botão grandão de iniciar e
+// QR Code embaixo para novas pessoas conectarem. Celular (remoto)
+// continua com a busca completa.
+let lastHostView = null;
+let hostQrUrl = '';
+function remoteEntryUrl() {
+  // Resolve localhost/127.0.0.1 para o IP da rede local do servidor
+  let host = window.location.host;
+  if (host.includes('localhost') || host.includes('127.0.0.1')) {
+    if (serverInfo && serverInfo.localIp && serverInfo.localIp !== 'localhost') {
+      host = `${serverInfo.localIp}:${serverInfo.port || window.location.port || '8765'}`;
+    }
+  }
+  return window.location.protocol + '//' + host + '/?remote=true';
+}
+function applyHostView(forceTab) {
+  const hostView = !isRemoteMode;
+  const btnTelao = document.getElementById('tab-btn-telao');
+  const btnBusca = document.getElementById('tab-btn-busca');
+  const qrTopBtn = document.getElementById('qr-top-btn');
+  if (btnTelao) btnTelao.style.display = hostView ? '' : 'none';
+  if (btnBusca) btnBusca.style.display = hostView ? 'none' : '';
+  if (qrTopBtn) qrTopBtn.style.display = hostView ? 'none' : '';
+  // Só troca de aba na transição de modo (não puxa o usuário das
+  // abas Lista/Conectados/Histórico/Ranking a cada sincronização)
+  if (forceTab || lastHostView !== hostView) switchTab(hostView ? 'telao' : 'busca');
+  lastHostView = hostView;
+  updateHostHome();
+}
+function updateHostHome() {
+  const btn = document.getElementById('host-start-btn');
+  if (!btn) return;
+  const next = playlistQueue[0];
+  if (next) {
+    btn.disabled = false;
+    btn.textContent = '▶️ Iniciar Karaokê';
+  } else {
+    btn.disabled = true;
+    btn.textContent = '⏳ Aguardando músicas na fila';
+  }
+  const nextEl = document.getElementById('host-next-song');
+  if (nextEl) {
+    nextEl.innerHTML = next
+      ? `<span class="host-next-label">🎵 Próxima:</span> ${esc(next.artist || '?')} — ${esc(next.track || '?')}${next.singer ? ` · 🎤 ${esc(next.singer)}` : ''}${playlistQueue.length > 1 ? ` <span class="host-next-label">(+${playlistQueue.length - 1} na fila)</span>` : ''}`
+      : '<span class="host-next-label">Peça uma música pelo celular para começar!</span>';
+  }
+  const connEl = document.getElementById('host-connected-line');
+  if (connEl) {
+    connEl.textContent = connectedUsers.length
+      ? `📱 ${connectedUsers.length} celular${connectedUsers.length > 1 ? 'es' : ''} conectado${connectedUsers.length > 1 ? 's' : ''}`
+      : 'Nenhum celular conectado ainda';
+  }
+  // QR Code fixo na tela do telão (mesmo fluxo de entrada do modal)
+  const url = remoteEntryUrl();
+  const link = document.getElementById('host-qr-link');
+  if (link) { link.href = url; link.textContent = url; }
+  const qrBox = document.getElementById('host-qrcode');
+  if (qrBox && url !== hostQrUrl && typeof QRCode !== 'undefined') {
+    qrBox.innerHTML = '';
+    new QRCode(qrBox, { text: url, width: 300, height: 300, colorDark: '#000000', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.H });
+    hostQrUrl = url;
+  }
+}
+async function startKaraokeFromHost() {
+  if (isRemoteMode && !weAreHost) { showErr('📱 Você está como cantor: quem inicia é o telão.'); return; }
+  if (!playlistQueue.length) { updateHostHome(); return; } // sem tela preta
+  // TV ainda não assumiu oficialmente: assume o telão ao iniciar
+  if (!weAreHost) {
+    try {
+      const r = await fetch('/api/host', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'claim', sessionId: hostSessionId }) });
+      if (r.status === 403) {
+        isRemoteMode = true;
+        applyHostView(true);
+        showErr('⚠️ Já existe um Telão ativo na rede!');
+        return;
+      }
+      weAreHost = true;
+      startHostPing();
+      const btn = document.getElementById('remote-toggle-btn');
+      if (btn) { btn.textContent = '📺 Modo: Telão (Clique para liberar Controle)'; btn.style.background = 'transparent'; btn.style.color = 'var(--c2)'; }
+    } catch(e) { /* sem servidor: segue local */ }
+  }
+  playNextInQueue();
 }
 
 // ── QR Code ────────────────────────────────────────────────────────
@@ -1136,14 +1232,7 @@ function showQrModal() {
   document.getElementById('qr-modal-overlay').style.display = 'flex';
   const qrContainer = document.getElementById('qrcode-container');
   
-  // Calculate host dynamically: resolve localhost/127.0.0.1 to server's local network IP
-  let host = window.location.host;
-  if (host.includes('localhost') || host.includes('127.0.0.1')) {
-    if (serverInfo && serverInfo.localIp && serverInfo.localIp !== 'localhost') {
-      host = `${serverInfo.localIp}:${serverInfo.port || window.location.port || '8765'}`;
-    }
-  }
-  const url = window.location.protocol + '//' + host + '/?remote=true';
+  const url = remoteEntryUrl();
 
   // Update link text
   const linkText = document.getElementById('qr-link-text');
@@ -1276,7 +1365,8 @@ async function syncQueue() {
         btn.style.opacity = '1';
         btn.textContent = '📱 Modo: Controle Remoto (Clique para assumir Telão)';
       }
-      
+      applyHostView();
+
       // Synchronize Tournament State
       if (data.tournament && data.tournament.active) {
         const wasActive = tourActive;
@@ -1321,8 +1411,10 @@ async function syncQueue() {
         } else {
           // Remote Control cellphone: Full sync from server
           tourPlayers = data.tournament.players;
-          document.getElementById('tour-setup-config').style.display = 'none';
-          document.getElementById('tour-remote-panel').style.display = 'block';
+          const tourSetupCfg = document.getElementById('tour-setup-config');
+          if (tourSetupCfg) tourSetupCfg.style.display = 'none';
+          const tourRemotePanel = document.getElementById('tour-remote-panel');
+          if (tourRemotePanel) tourRemotePanel.style.display = 'block';
           
           // Hide singer name input on remote during tournament since singer is predefined
           const inpSinger = document.getElementById('inp-singer');
@@ -1370,8 +1462,10 @@ async function syncQueue() {
         }
         
         if (!weAreHost) {
-          document.getElementById('tour-setup-config').style.display = 'block';
-          document.getElementById('tour-remote-panel').style.display = 'none';
+          const tourSetupCfg = document.getElementById('tour-setup-config');
+          if (tourSetupCfg) tourSetupCfg.style.display = 'block';
+          const tourRemotePanel = document.getElementById('tour-remote-panel');
+          if (tourRemotePanel) tourRemotePanel.style.display = 'none';
         }
       }
       
@@ -1520,6 +1614,7 @@ function renderQueue() {
     }
   }
   
+  updateHostHome();
   if (!playlistQueue.length) {
     wrap.innerHTML = '<div class="queue-empty-msg">A fila está vazia. Adicione músicas para tocar em sequência!</div>';
     return;
@@ -1665,8 +1760,16 @@ function updateNextSongBanner() {
 
 async function playNextInQueue() {
   cancelNextSongTimer();
-  
-  // Solicita tela cheia imediatamente
+
+  // Fila vazia: volta pra tela inicial do telão, sem tela cheia preta
+  if (!playlistQueue.length) {
+    document.getElementById('result-overlay').classList.remove('show');
+    resetApp();
+    updateHostHome();
+    return;
+  }
+
+  // Solicita tela cheia imediatamente (já há música na fila)
   const playerWrap = document.getElementById('player-wrap');
   if (playerWrap && playerWrap.requestFullscreen && !document.fullscreenElement) {
     playerWrap.requestFullscreen().catch(e => console.log('Fullscreen negado:', e));
@@ -1823,6 +1926,9 @@ function resetApp() {
   updateStatsUI();
   updateNextSongBanner();
   updateTournamentHeader();
+  // Telão volta pra tela inicial limpa (iniciar + QR Code)
+  if (!isRemoteMode) switchTab('telao');
+  updateHostHome();
 }
 
 function playAgain() {
@@ -2385,15 +2491,21 @@ function startConfetti() {
 // ── Init ──────────────────────────────────────────────────────────
 (async function init(){
   applyTheme(currentTheme);
+  // Quem entra pelo QR Code já nasce cantor (busca completa);
+  // quem abre sem ?remote=true é a TV: tela limpa do telão
+  if (new URLSearchParams(window.location.search).get('remote') === 'true') {
+    isRemoteMode = true;
+    const btn = document.getElementById('remote-toggle-btn');
+    if (btn) { btn.textContent = '📱 Modo: Controle Remoto (Clique para assumir Telão)'; btn.style.background = 'var(--c2)'; btn.style.color = '#fff'; }
+    setTimeout(() => { ensureMyName(); pingPresence(); }, 800);
+  }
+  applyHostView(true);
   renderHistory();
   renderQueue();
   renderConnected();
   syncQueue();
   pingPresence();
   setInterval(pingPresence, 4000);
-  if (new URLSearchParams(window.location.search).get('remote') === 'true') {
-    setTimeout(() => { ensureMyName(); pingPresence(); }, 800);
-  }
 
   // Mover overlays para dentro do player-wrap para que continuem visíveis durante o modo Tela Cheia contínuo
   const pWrap = document.getElementById('player-wrap');

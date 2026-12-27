@@ -64,6 +64,33 @@
   #result-overlay .result-btns .btn { padding:11px 10px; }
 }
 </style>
+<style id="host-home-v1">
+/* ── Tela inicial do telão (27/12/2026): sem campos de busca, botão
+   grandão de iniciar + QR Code para novos cantores conectarem ── */
+.host-home { text-align:center; padding:clamp(6px,2vh,20px) 4px 4px; }
+#host-start-btn {
+  width:min(720px,100%); padding:clamp(24px,4.5vh,40px) 20px;
+  font-size:clamp(1.6rem,4.5vw,2.6rem); font-weight:900; letter-spacing:.5px;
+  border:none; border-radius:24px; color:#fff; cursor:pointer;
+  background:linear-gradient(135deg,var(--c2),var(--c1));
+  box-shadow:0 18px 50px rgba(0,0,0,.45); transition:.25s;
+  font-family:'Outfit',sans-serif;
+}
+#host-start-btn:hover:not(:disabled) { opacity:.92; transform:translateY(-2px); }
+#host-start-btn:disabled {
+  background:rgba(255,255,255,.07); color:var(--sub);
+  border:2px dashed var(--border); box-shadow:none; cursor:not-allowed;
+  font-size:clamp(1.15rem,3.2vw,1.7rem);
+}
+#host-next-song { margin-top:14px; font-size:clamp(1rem,2.6vw,1.4rem); font-weight:700; color:var(--text); overflow-wrap:anywhere; }
+#host-next-song .host-next-label { color:var(--sub); font-weight:600; }
+.host-qr-box { margin-top:clamp(20px,4vh,36px); display:flex; flex-direction:column; align-items:center; gap:12px; }
+#host-qrcode { background:#fff; padding:18px; border-radius:18px; line-height:0; box-shadow:0 14px 40px rgba(0,0,0,.4); }
+#host-qrcode img, #host-qrcode canvas { max-width:min(62vw,300px); height:auto; }
+.host-qr-text { font-size:clamp(1.1rem,3vw,1.6rem); font-weight:900; }
+#host-qr-link { color:var(--c3); font-weight:700; text-decoration:none; word-break:break-all; font-size:clamp(.85rem,2vw,1.05rem); }
+#host-connected-line { color:var(--sub); font-size:clamp(.9rem,2.2vw,1.1rem); font-weight:600; }
+</style>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" type="image/png" href="icon.png">
@@ -77,7 +104,7 @@
     <button id="remote-toggle-btn" class="btn btn-ghost" onclick="toggleRemoteMode()" style="font-size:0.85rem;padding:8px 16px;border:1px solid var(--c2);color:var(--c2);border-radius:20px;">
       📺 Modo: Telão (Clique para liberar Controle)
     </button>
-    <button class="btn btn-ghost" onclick="showQrModal()" style="font-size:0.85rem;padding:8px 16px;border:1px solid #4caf50;color:#4caf50;border-radius:20px;">
+    <button id="qr-top-btn" class="btn btn-ghost" onclick="showQrModal()" style="font-size:0.85rem;padding:8px 16px;border:1px solid #4caf50;color:#4caf50;border-radius:20px;display:none;">
       📱 Inserir Usuário (QR Code)
     </button>
   </div>
@@ -112,15 +139,30 @@
   <div class="card" id="setup-card">
 
     <div style="display:flex;gap:0;margin-bottom:16px;border-bottom:2px solid var(--border);">
-      <button id="tab-btn-busca" onclick="switchTab('busca')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--text);font-size:.82rem;font-weight:700;cursor:pointer;border-bottom:2px solid var(--c1);margin-bottom:-2px;transition:.2s;">🔍 Busca</button>
+      <button id="tab-btn-telao" onclick="switchTab('telao')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--text);font-size:.82rem;font-weight:700;cursor:pointer;border-bottom:2px solid var(--c1);margin-bottom:-2px;transition:.2s;">📺 Telão</button>
+      <button id="tab-btn-busca" onclick="switchTab('busca')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--sub);font-size:.82rem;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:.2s;display:none;">🔍 Busca</button>
       <button id="tab-btn-conectados" onclick="switchTab('conectados')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--sub);font-size:.82rem;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:.2s;">📱 Conectados (<span id="connected-count">0</span>)</button>
       <button id="tab-btn-lista" onclick="switchTab('lista')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--sub);font-size:.82rem;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:.2s;">📋 Lista (<span id="queue-count">0</span>)</button>
       <button id="tab-btn-historico" onclick="switchTab('historico')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--sub);font-size:.82rem;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:.2s;">🕐 Histórico</button>
       <button id="tab-btn-ranking" onclick="switchTab('ranking')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--sub);font-size:.82rem;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:.2s;">🏆 Ranking</button>
     </div>
 
-    <!-- Tab: Busca -->
-    <div id="tab-busca">
+    <!-- Tab: Telão (tela inicial limpa da TV: iniciar + QR Code) -->
+    <div id="tab-telao">
+      <div class="host-home">
+        <button id="host-start-btn" onclick="startKaraokeFromHost()" disabled>⏳ Aguardando músicas na fila</button>
+        <div id="host-next-song"></div>
+        <div class="host-qr-box">
+          <div id="host-qrcode"></div>
+          <div class="host-qr-text">📱 Aponte a câmera e entre como cantor</div>
+          <a id="host-qr-link" href="#" target="_blank" rel="noopener"></a>
+          <div id="host-connected-line"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: Busca (só no celular/controle remoto) -->
+    <div id="tab-busca" style="display:none;">
       <div class="row2" style="margin-bottom:12px;">
         <div>
           <label>Nome do Participante</label>
