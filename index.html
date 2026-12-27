@@ -91,6 +91,19 @@
 #host-qr-link { color:var(--c3); font-weight:700; text-decoration:none; word-break:break-all; font-size:clamp(.85rem,2vw,1.05rem); }
 #host-connected-line { color:var(--sub); font-size:clamp(.9rem,2.2vw,1.1rem); font-weight:600; }
 </style>
+<style id="voice-call-v1">
+/* ── Chamado por voz do próximo cantor (27/12/2026) ── */
+.voice-call-toggle { margin-top:16px; display:inline-flex; align-items:center; gap:10px; padding:10px 18px; border-radius:99px; border:2px solid var(--border); background:rgba(255,255,255,.06); color:var(--text); font-size:clamp(.95rem,2.4vw,1.15rem); font-weight:800; cursor:pointer; font-family:'Outfit',sans-serif; }
+.voice-call-toggle .vc-state { padding:3px 12px; border-radius:99px; background:rgba(255,255,255,.12); color:var(--sub); font-size:.85em; }
+.voice-call-toggle.on { border-color:#4caf50; }
+.voice-call-toggle.on .vc-state { background:#4caf50; color:#fff; }
+#voice-call-overlay { display:none; position:absolute; inset:0; z-index:300; background:radial-gradient(circle at 50% 40%, rgba(123,97,255,.35), rgba(0,0,0,.92) 70%); flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:24px; box-sizing:border-box; }
+#voice-call-overlay.show { display:flex; }
+#voice-call-overlay .vc-emoji { font-size:clamp(3rem,9vw,6rem); line-height:1; }
+#voice-call-overlay .vc-singer { font-size:clamp(2.4rem,8vw,5.5rem); font-weight:900; line-height:1.1; color:#fff; overflow-wrap:anywhere; margin-top:10px; }
+#voice-call-overlay .vc-call { font-size:clamp(1.4rem,4.5vw,2.6rem); font-weight:800; color:var(--c1); margin-top:6px; }
+#voice-call-overlay .vc-song { font-size:clamp(1.1rem,3.5vw,2rem); font-weight:700; color:#fff; opacity:.92; margin-top:18px; overflow-wrap:anywhere; }
+</style>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" type="image/png" href="icon.png">
@@ -152,6 +165,7 @@
       <div class="host-home">
         <button id="host-start-btn" onclick="startKaraokeFromHost()" disabled>⏳ Aguardando músicas na fila</button>
         <div id="host-next-song"></div>
+        <button id="voice-call-toggle" class="voice-call-toggle" onclick="toggleVoiceCall()" aria-pressed="true">🔊 Chamado por voz <span class="vc-state" id="voice-call-state">Ligado</span></button>
         <div class="host-qr-box">
           <div id="host-qrcode"></div>
           <div class="host-qr-text">📱 Aponte a câmera e entre como cantor</div>
@@ -243,6 +257,13 @@
     <button class="fs-exit-btn" onclick="exitPlayerFullscreen()" title="Sair da tela cheia">✕</button>
     <div id="yt-player-div"></div>
     
+    <!-- Chamado por voz: texto grande de reserva (dentro do player p/ tela cheia) -->
+    <div id="voice-call-overlay">
+      <div class="vc-emoji">🎤</div>
+      <div class="vc-singer" id="vc-singer"></div>
+      <div class="vc-call">apresente-se ao palco!</div>
+      <div class="vc-song" id="vc-song"></div>
+    </div>
     <!-- Countdown overlay moved inside player-wrap for fullscreen support -->
     <div id="countdown-overlay" style="display:none; position:absolute; inset:0; z-index:200; background:rgba(0,0,0,.85); flex-direction:column; justify-content:center; align-items:center; backdrop-filter:blur(6px);">
       <div id="countdown-info" style="text-align:center; margin-bottom:20px; animation:cd-pop .9s ease-out;">

@@ -1140,6 +1140,83 @@ async function toggleRemoteMode() {
   }
 }
 
+
+// ── Chamado por voz do próximo cantor (27/12/2026) ───────────────
+// No telão, antes da música começar, anuncia em voz alta (pt-BR) quem
+// é o próximo cantor. Botãozinho liga/desliga só na tela do telão
+// (master), preferência salva no aparelho. Texto grande na tela como
+// reserva para TVs sem voz em português.
+let voiceCallEnabled = localStorage.getItem('kk-voice-call') !== '0';
+let voiceCallAnnouncingKey = '';
+function renderVoiceCallToggle() {
+  const btn = document.getElementById('voice-call-toggle');
+  const state = document.getElementById('voice-call-state');
+  if (!btn) return;
+  btn.classList.toggle('on', voiceCallEnabled);
+  btn.setAttribute('aria-pressed', voiceCallEnabled ? 'true' : 'false');
+  if (state) state.textContent = voiceCallEnabled ? 'Ligado' : 'Desligado';
+}
+function speakPtBr(text) {
+  try {
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return null;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'pt-BR'; u.rate = 0.95; u.pitch = 1;
+    const voices = window.speechSynthesis.getVoices() || [];
+    const v = voices.find(x => /^pt[-_]BR/i.test(x.lang)) || voices.find(x => /^pt/i.test(x.lang));
+    if (v) u.voice = v;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u);
+    return u;
+  } catch(e) { return null; }
+}
+function toggleVoiceCall() {
+  voiceCallEnabled = !voiceCallEnabled;
+  try { localStorage.setItem('kk-voice-call', voiceCallEnabled ? '1' : '0'); } catch(e) {}
+  renderVoiceCallToggle();
+  if (voiceCallEnabled) speakPtBr('Chamado por voz ativado!');
+  else { try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch(e) {} hideVoiceCallOverlay(); }
+}
+function hideVoiceCallOverlay() {
+  const ov = document.getElementById('voice-call-overlay');
+  if (ov) ov.classList.remove('show');
+}
+// Anuncia e resolve quando a fala termina (ou no tempo máximo, para
+// nunca travar a fila). Desligado/remoto = resolve na hora, sem anúncio.
+function announceNextSinger(song) {
+  return new Promise(resolve => {
+    if (!voiceCallEnabled || isRemoteMode || !song) { resolve(); return; }
+    const singer = (song.singer || '').trim() || 'Cantor';
+    const track = (song.track || '').trim();
+    const key = singer + '|' + track + '|' + (song.url || '');
+    if (voiceCallAnnouncingKey === key) { resolve(); return; } // não anuncia 2x a mesma vez
+    voiceCallAnnouncingKey = key;
+    const ov = document.getElementById('voice-call-overlay');
+    const wrap = document.getElementById('player-wrap');
+    if (wrap) wrap.style.display = 'block';
+    const sEl = document.getElementById('vc-singer');
+    const songEl = document.getElementById('vc-song');
+    if (sEl) sEl.textContent = singer;
+    if (songEl) songEl.textContent = track ? `🎵 Próxima música: ${track}` : '';
+    if (ov) ov.classList.add('show');
+    let done = false;
+    const finish = () => {
+      if (done) return; done = true;
+      hideVoiceCallOverlay();
+      if (voiceCallAnnouncingKey === key) voiceCallAnnouncingKey = '';
+      resolve();
+    };
+    const started = Date.now();
+    const u = speakPtBr(`${singer}, apresente-se ao palco!${track ? ' Próxima música: ' + track + '.' : ''}`);
+    if (u) {
+      u.onend = () => setTimeout(finish, Math.max(0, 2200 - (Date.now() - started)));
+      u.onerror = () => setTimeout(finish, 1200);
+      setTimeout(finish, 6500); // teto: voz travada não segura a fila
+    } else {
+      setTimeout(finish, 2800); // sem voz na TV: só o texto grande
+    }
+  });
+}
+
 // ── Tela inicial do telão (27/12/2026) ─────────────────────────────
 // TV como telão: sem campos de busca, botão grandão de iniciar e
 // QR Code embaixo para novas pessoas conectarem. Celular (remoto)
@@ -1171,6 +1248,7 @@ function applyHostView(forceTab) {
   updateHostHome();
 }
 function updateHostHome() {
+  renderVoiceCallToggle();
   const btn = document.getElementById('host-start-btn');
   if (!btn) return;
   const next = playlistQueue[0];
@@ -1797,7 +1875,9 @@ async function playNextInQueue() {
   document.getElementById('inp-url').value = nextSong.url || '';
   const inpSinger = document.getElementById('inp-singer');
   if (inpSinger) inpSinger.value = nextSong.singer || '';
-  
+
+  // Chamado por voz (se ligado no telão) antes de a música começar
+  await announceNextSinger(nextSong);
   startKaraoke();
 }
 
@@ -1903,6 +1983,8 @@ async function showResult() {
 }
 
 function resetApp() {
+  try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch(e) {}
+  hideVoiceCallOverlay();
   notifyNowPlaying('end');
   exitPlayerFullscreen();
   cancelNextSongTimer();
