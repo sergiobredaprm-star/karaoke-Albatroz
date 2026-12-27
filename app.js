@@ -39,6 +39,8 @@ function changeMyName() {
   if (n && n.trim()) { myName = n.trim().slice(0,40); localStorage.setItem('kk-my-name', myName); pingPresence(); renderConnected(); }
 }
 function renderConnected() {
+  const count = document.getElementById('connected-count');
+  if (count) count.textContent = connectedUsers.length;
   const wrap = document.getElementById('connected-wrap');
   if (!wrap) return;
   const list = connectedUsers.length
@@ -108,7 +110,7 @@ renderSingersDatalist();
 
 // ── Tabs ──────────────────────────────────────────────────────────
 function switchTab(tab) {
-  ['busca','reacoes','lista','historico','disputa','ranking'].forEach(t => {
+  ['busca','conectados','lista','historico','disputa','ranking'].forEach(t => {
     const panel = document.getElementById('tab-' + t);
     const btn   = document.getElementById('tab-btn-' + t);
     if (!panel || !btn) return;

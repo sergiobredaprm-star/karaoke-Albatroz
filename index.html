@@ -38,6 +38,9 @@
       <button onclick="sendAudienceReaction('😴')" style="background:rgba(148,163,184,0.2); border:1px solid #94a3b8; color:#fff; border-radius:12px; padding:8px 16px; font-size:1.4rem; cursor:pointer; font-weight:bold; display:flex; align-items:center; gap:6px;">😴 <span style="font-size:0.8rem; color:#94a3b8;">Sono</span></button>
       <button onclick="sendAudienceReaction('👑')" style="background:rgba(234,179,8,0.2); border:1px solid #eab308; color:#fff; border-radius:12px; padding:8px 16px; font-size:1.4rem; cursor:pointer; font-weight:bold; display:flex; align-items:center; gap:6px;">👑 <span style="font-size:0.8rem; color:#eab308;">Rei</span></button>
     </div>
+    <div id="reaction-sent-toast" style="display:none; font-size:0.85rem; color:#10b981; font-weight:700; background:rgba(16,185,129,0.1); padding:8px; border-radius:8px; margin-top:8px;">
+      ✨ Reação enviada para o telão!
+    </div>
   </div>
 
 
@@ -53,7 +56,7 @@
 
     <div style="display:flex;gap:0;margin-bottom:16px;border-bottom:2px solid var(--border);">
       <button id="tab-btn-busca" onclick="switchTab('busca')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--text);font-size:.82rem;font-weight:700;cursor:pointer;border-bottom:2px solid var(--c1);margin-bottom:-2px;transition:.2s;">🔍 Busca</button>
-      <button id="tab-btn-reacoes" onclick="switchTab('reacoes')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--sub);font-size:.82rem;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:.2s;">👏 Reações</button>
+      <button id="tab-btn-conectados" onclick="switchTab('conectados')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--sub);font-size:.82rem;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:.2s;">📱 Conectados (<span id="connected-count">0</span>)</button>
       <button id="tab-btn-lista" onclick="switchTab('lista')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--sub);font-size:.82rem;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:.2s;">📋 Lista (<span id="queue-count">0</span>)</button>
       <button id="tab-btn-historico" onclick="switchTab('historico')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--sub);font-size:.82rem;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:.2s;">🕐 Histórico</button>
       <button id="tab-btn-ranking" onclick="switchTab('ranking')" style="flex:1;padding:9px 4px;background:none;border:none;color:var(--sub);font-size:.82rem;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:.2s;">🏆 Ranking</button>
@@ -108,39 +111,13 @@
       <div id="err-msg" class="err-box hidden"></div>
     </div>
 
-    <!-- Tab: Reações ao Vivo da Plateia -->
-    <div id="tab-reacoes" style="display:none; text-align:center; padding:10px 0;">
-      <h3 style="font-size:1.05rem; font-weight:800; color:var(--text); margin-bottom:6px;">🙌 Interação com a Plateia</h3>
-      <p style="font-size:0.8rem; color:var(--sub); margin-bottom:16px;">Toque nos botões para enviar reações em tempo real para o telão!</p>
-      
-      <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; margin-bottom:16px;">
-        <button onclick="sendAudienceReaction('❤️')" style="background:rgba(236,72,153,0.15); border:1px solid #ec4899; color:#fff; border-radius:14px; padding:16px 8px; cursor:pointer; font-size:2rem; transition:transform 0.1s;" onmousedown="this.style.transform='scale(0.92)'" onmouseup="this.style.transform='scale(1)'">
-          ❤️<br><span style="font-size:0.75rem; font-weight:700; color:#ec4899;">Amei!</span>
-        </button>
-        <button onclick="sendAudienceReaction('🔥')" style="background:rgba(245,158,11,0.15); border:1px solid #f59e0b; color:#fff; border-radius:14px; padding:16px 8px; cursor:pointer; font-size:2rem; transition:transform 0.1s;" onmousedown="this.style.transform='scale(0.92)'" onmouseup="this.style.transform='scale(1)'">
-          🔥<br><span style="font-size:0.75rem; font-weight:700; color:#f59e0b;">Fogo!</span>
-        </button>
-        <button onclick="sendAudienceReaction('👏')" style="background:rgba(16,185,129,0.15); border:1px solid #10b981; color:#fff; border-radius:14px; padding:16px 8px; cursor:pointer; font-size:2rem; transition:transform 0.1s;" onmousedown="this.style.transform='scale(0.92)'" onmouseup="this.style.transform='scale(1)'">
-          👏<br><span style="font-size:0.75rem; font-weight:700; color:#10b981;">Palmas</span>
-        </button>
-        <button onclick="sendAudienceReaction('😭')" style="background:rgba(59,130,246,0.15); border:1px solid #3b82f6; color:#fff; border-radius:14px; padding:16px 8px; cursor:pointer; font-size:2rem; transition:transform 0.1s;" onmousedown="this.style.transform='scale(0.92)'" onmouseup="this.style.transform='scale(1)'">
-          😭<br><span style="font-size:0.75rem; font-weight:700; color:#3b82f6;">Choro</span>
-        </button>
-        <button onclick="sendAudienceReaction('😴')" style="background:rgba(148,163,184,0.15); border:1px solid #94a3b8; color:#fff; border-radius:14px; padding:16px 8px; cursor:pointer; font-size:2rem; transition:transform 0.1s;" onmousedown="this.style.transform='scale(0.92)'" onmouseup="this.style.transform='scale(1)'">
-          😴<br><span style="font-size:0.75rem; font-weight:700; color:#94a3b8;">Sono</span>
-        </button>
-        <button onclick="sendAudienceReaction('👑')" style="background:rgba(234,179,8,0.15); border:1px solid #eab308; color:#fff; border-radius:14px; padding:16px 8px; cursor:pointer; font-size:2rem; transition:transform 0.1s;" onmousedown="this.style.transform='scale(0.92)'" onmouseup="this.style.transform='scale(1)'">
-          👑<br><span style="font-size:0.75rem; font-weight:700; color:#eab308;">Rei/Rainha</span>
-        </button>
-      </div>
-      <div id="reaction-sent-toast" style="display:none; font-size:0.85rem; color:#10b981; font-weight:700; background:rgba(16,185,129,0.1); padding:8px; border-radius:8px;">
-        ✨ Reação enviada para o telão!
-      </div>
+    <!-- Tab: Conectados -->
+    <div id="tab-conectados" style="display:none;">
+      <div id="connected-wrap"></div>
     </div>
 
     <!-- Tab: Lista -->
     <div id="tab-lista" style="display:none;">
-      <div id="connected-wrap" style="margin-bottom:14px;"></div>
       <div class="queue-list" id="queue-wrap">
         <div class="queue-empty-msg">A fila está vazia. Adicione músicas para tocar em sequência!</div>
       </div>
