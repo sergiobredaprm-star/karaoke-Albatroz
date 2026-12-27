@@ -15,6 +15,19 @@ let connectedUsers = [];
 let serverHistory = [];
 let lastScoreSeenTs = 0;
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+// Resumo de reações por cantor (27/12/2026), estilo Big Brother
+const REACTION_ORDER = ['👑','❤️','🔥','👏','😭','😴'];
+function reactionsTotal(r) { return REACTION_ORDER.reduce((a,e)=>a+((r&&r[e])||0),0); }
+function formatReactions(r) {
+  return REACTION_ORDER.filter(e => r && r[e] > 0)
+    .sort((a,b) => (r[b]-r[a]) || (REACTION_ORDER.indexOf(a)-REACTION_ORDER.indexOf(b)))
+    .map(e => `${e} ${r[e]}`).join(' · ');
+}
+function notifyNowPlaying(action, song) {
+  return fetch('/api/now-playing', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ action, sessionId: hostSessionId, ...(song || {}) }) })
+    .then(r => r.ok ? r.json() : null).catch(() => null);
+}
 async function pingPresence() {
   if (!myName) return;
   try {
@@ -174,10 +187,13 @@ function renderSingersDatalist() {
   }
 }
 function mergedHistory() {
-  const seen = new Set(); const out = [];
+  const byKey = new Map(); const out = [];
   for (const e of [...serverHistory, ...getHistory()]) {
-    const k = (e.url||'') + '|' + (e.singer||'') + '|' + (e.score ?? '');
-    if (seen.has(k)) continue; seen.add(k); out.push(e);
+    const k = (e.url||'') + '|' + (e.singer||'');
+    if (!byKey.has(k)) { const copy = { ...e }; byKey.set(k, copy); out.push(copy); continue; }
+    const cur = byKey.get(k);
+    if ((cur.score === null || cur.score === undefined) && e.score !== null && e.score !== undefined) cur.score = e.score;
+    if (reactionsTotal(e.reactions) > reactionsTotal(cur.reactions)) cur.reactions = e.reactions;
   }
   return out;
 }
@@ -208,9 +224,10 @@ function renderHistory() {
     return;
   }
   wrap.innerHTML = visualH.map((e,i) => `
-    <div class="history-pill" onclick="loadHistory(${i})" title="${e.url}">
-      🎵 <span>${e.artist} - ${e.track}</span>
+    <div class="history-pill" onclick="loadHistory(${i})" title="${esc(e.url)}">
+      🎵 <span>${esc(e.artist)} - ${esc(e.track)}${e.singer ? ` · 🎤 ${esc(e.singer)}` : ''}</span>
       ${e.score ? `<span style="color:var(--c2);font-size:.7rem">${e.score}pts</span>` : ''}
+      ${reactionsTotal(e.reactions) ? `<span style="font-size:.72rem">${formatReactions(e.reactions)}</span>` : ''}
       <span class="del" onclick="event.stopPropagation();deleteHistory(${i})">✕</span>
     </div>`).join('');
     
@@ -220,18 +237,31 @@ function renderHistory() {
 function renderRanking() {
   const wrap = document.getElementById('ranking-wrap');
   if(!wrap) return;
-  const h = mergedHistory().filter(e => e.score !== null && e.score !== undefined).sort((a,b) => b.score - a.score);
-  if(!h.length) { 
-    wrap.innerHTML = '<span style="color:var(--dim);font-size:.8rem">Nenhuma nota ainda.</span>'; 
-    return; 
+  const all = mergedHistory();
+  const h = all.filter(e => (e.score !== null && e.score !== undefined) || reactionsTotal(e.reactions) > 0)
+               .sort((a,b) => (b.score||0) - (a.score||0));
+  if(!h.length) {
+    wrap.innerHTML = '<span style="color:var(--dim);font-size:.8rem">Nenhuma nota ainda.</span>';
+    return;
   }
-  
-  wrap.innerHTML = h.map((e, i) => `
+  // Totais de reações por cantor (todas as músicas)
+  const totals = {};
+  for (const e of all) {
+    if (!reactionsTotal(e.reactions)) continue;
+    const name = e.singer || 'Anônimo';
+    totals[name] = totals[name] || {};
+    for (const em of REACTION_ORDER) totals[name][em] = (totals[name][em]||0) + ((e.reactions||{})[em]||0);
+  }
+  const totalsHtml = Object.entries(totals)
+    .sort((a,b) => reactionsTotal(b[1]) - reactionsTotal(a[1]))
+    .map(([name, r]) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.1);border-radius:10px;margin-bottom:6px"><b>🎤 ${esc(name)}</b><span>${formatReactions(r)}</span></div>`).join('');
+  wrap.innerHTML = (totalsHtml ? `<div style="font-size:.72rem;text-transform:uppercase;letter-spacing:1px;color:var(--sub);margin-bottom:6px">🙌 Reações da plateia por cantor</div>${totalsHtml}<div style="height:10px"></div>` : '') + h.map((e, i) => `
     <div style="display:flex; align-items:center; gap:12px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.1); border-radius:10px; padding:10px; margin-bottom:8px;">
       <div style="font-size:1.6rem; font-weight:900; color:${i===0?'#ffd54f':i===1?'#b0bec5':i===2?'#ff8a65':'var(--dim)'}; width:40px; text-align:center;">#${i+1}</div>
       <div style="flex:1; overflow:hidden;">
-        <div style="font-weight:800; color:var(--text); font-size:1rem; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;">${e.singer || 'Anônimo'} <span style="color:var(--c2); margin-left:6px;">${e.score} pts</span></div>
-        <div style="font-size:0.8rem; color:var(--sub); white-space:nowrap; text-overflow:ellipsis; overflow:hidden;">🎵 ${e.track} <span style="opacity:0.6">(${e.artist})</span></div>
+        <div style="font-weight:800; color:var(--text); font-size:1rem; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;">${esc(e.singer || 'Anônimo')} ${e.score !== null && e.score !== undefined ? `<span style="color:var(--c2); margin-left:6px;">${e.score} pts</span>` : ''}</div>
+        <div style="font-size:0.8rem; color:var(--sub); white-space:nowrap; text-overflow:ellipsis; overflow:hidden;">🎵 ${esc(e.track)} <span style="opacity:0.6">(${esc(e.artist)})</span></div>
+        ${reactionsTotal(e.reactions) ? `<div style="font-size:0.85rem; margin-top:2px;">${formatReactions(e.reactions)}</div>` : ''}
       </div>
     </div>
   `).join('');
@@ -436,6 +466,7 @@ async function startKaraoke() {
   });
 
   let singer = document.getElementById('inp-singer') ? document.getElementById('inp-singer').value.trim() : '';
+  notifyNowPlaying('start', { artist: artist||'?', track: track||'?', url, singer: singer||'Anônimo' });
   saveHistory({ artist: artist||'?', track: track||'?', url, score:null, singer: singer||'Anônimo' });
   fetch('/api/history', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ artist: artist||'?', track: track||'?', url, singer: singer||'Anônimo', score:null }) }).catch(()=>{});
   setStartBtn('🎵 Iniciar Karaokê');
@@ -467,6 +498,7 @@ function onPlayerReady(e) {
   initKaraokeUI();
 }
 function onPlayerError(e) {
+  notifyNowPlaying('end');
   exitPlayerFullscreen();
   const msgs={2:'URL inválida.',5:'HTML5 não suportado.',100:'Vídeo não encontrado.',101:'Este vídeo <b>não permite incorporação</b>.',150:'Este vídeo <b>não permite incorporação</b>.'};
   document.getElementById('player-wrap').style.display='none';
@@ -1663,7 +1695,7 @@ function cancelNextSongTimer() {
   }
 }
 
-function showResult() {
+async function showResult() {
   const s = Math.round(score);
   document.getElementById('res-score').textContent = s;
   let rank,stars,emoji;
@@ -1676,10 +1708,15 @@ function showResult() {
   document.getElementById('res-stars').textContent=stars;
   document.getElementById('res-rank').textContent=rank;
   document.getElementById('res-sub').innerHTML=`Linhas cantadas: <b>${sungLines}</b> | Combo máx: <b>${maxCombo}</b> | Erros: <b>${missedLines}</b>`;
-  
-  // update history score
-  const h=getHistory(); if(h.length){h[0].score=s;localStorage.setItem('kk-history',JSON.stringify(h));}
-  if (h.length) fetch('/api/history', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ artist:h[0].artist, track:h[0].track, url:h[0].url, singer:h[0].singer, score:s }) }).catch(()=>{});
+  // Resumo de reações da plateia (não mexe na nota)
+  const ended = await notifyNowPlaying('end');
+  const reactions = (ended && ended.performance && ended.performance.reactions) || {};
+  const resReactions = document.getElementById('res-reactions');
+  if (resReactions) resReactions.textContent = reactionsTotal(reactions) ? `🙌 Reações da plateia: ${formatReactions(reactions)}` : '';
+
+  // update history score + reactions
+  const h=getHistory(); if(h.length){h[0].score=s;h[0].reactions=reactions;localStorage.setItem('kk-history',JSON.stringify(h));}
+  if (h.length) fetch('/api/history', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ artist:h[0].artist, track:h[0].track, url:h[0].url, singer:h[0].singer, score:s, reactions }) }).catch(()=>{});
   renderHistory();
   
   // Tournament Integration
@@ -1743,6 +1780,7 @@ function showResult() {
 }
 
 function resetApp() {
+  notifyNowPlaying('end');
   exitPlayerFullscreen();
   cancelNextSongTimer();
   closeFsOverlay();
@@ -1773,6 +1811,7 @@ function playAgain() {
   score=0;sungLines=0;combo=0;maxCombo=0;missedLines=0;currentLyricIdx=-1;
   syncOffset=0; document.getElementById('offset-val').textContent='0.0s';
   updateStatsUI();
+  notifyNowPlaying('start', { artist: document.getElementById('inp-artist').value.trim()||'?', track: document.getElementById('inp-track').value.trim()||'?', url: document.getElementById('inp-url').value.trim(), singer: (document.getElementById('inp-singer')?.value.trim()) || 'Anônimo' });
   if(ytPlayer){try{ytPlayer.seekTo(0);ytPlayer.playVideo();}catch(e){}}
   if(lyrics&&lyrics.length) showCountdown(startLyricSync);
 }
@@ -2426,11 +2465,7 @@ async function pollAudienceReactions() {
         data.reactions.forEach(react => {
           spawnFloatingEmoji(react.emoji);
         });
-        if (data.bonusScore && data.bonusScore > 0) {
-          score += 2;
-          const scoreVal = document.getElementById('score-val');
-          if (scoreVal) scoreVal.textContent = Math.round(score);
-        }
+        // Reação não mexe na nota: só conta no resumo do cantor
       }
     }
   } catch (e) {}

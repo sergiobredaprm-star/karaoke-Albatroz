@@ -49,7 +49,17 @@ let tournamentState = {
 };
 
 let recentReactions = [];
-let audienceBonusScore = 0;
+// Resumo de reações por cantor (27/12/2026): conta as reações durante a
+// música atual, sem mexer na nota do canto.
+const REACTION_EMOJIS = ['❤️','🔥','👏','😭','😴','👑'];
+let currentPerformance = null; // { artist, track, url, singer, reactions:{emoji:n}, startedAt }
+function emptyReactions() { const r={}; REACTION_EMOJIS.forEach(e=>r[e]=0); return r; }
+function cleanReactions(v) {
+  const r = emptyReactions();
+  if (v && typeof v === 'object') for (const e of REACTION_EMOJIS) r[e] = Math.max(0, Math.min(9999, Math.round(Number(v[e]) || 0)));
+  return r;
+}
+function reactionsTotal(r) { return REACTION_EMOJIS.reduce((a,e)=>a+((r&&r[e])||0),0); }
 
 // Connected phones (cantores) + shared history/score (27/12/2026)
 let connectedUsers = {}; // deviceId -> { name, lastSeen }
@@ -152,7 +162,8 @@ http.createServer((req, res) => {
           tournament: tournamentState,
           connected: pruneConnected(),
           history: globalHistory,
-          lastScore: lastScore
+          lastScore: lastScore,
+          nowPlaying: currentPerformance
         }));
         return;
       }
@@ -207,16 +218,55 @@ http.createServer((req, res) => {
         url: String(data.url || '').slice(0, 300),
         singer: cleanName(data.singer) || 'Anônimo',
         score: (data.score === null || data.score === undefined) ? null : Math.max(0, Math.min(100, Math.round(Number(data.score) || 0))),
+        reactions: (data.reactions !== undefined) ? cleanReactions(data.reactions) : null,
         ts: Date.now()
       };
+      // Nota pelo celular durante a música: anexa as reações até aqui
+      if (entry.reactions === null && currentPerformance && currentPerformance.url === entry.url && currentPerformance.singer === entry.singer) {
+        entry.reactions = { ...currentPerformance.reactions };
+      }
       // Atualiza a entrada mais recente da mesma música/cantor em vez de duplicar
       const idx = globalHistory.findIndex(e => e.url === entry.url && e.singer === entry.singer);
-      if (idx >= 0) { if (entry.score !== null) globalHistory[idx].score = entry.score; globalHistory[idx].ts = entry.ts; }
-      else { globalHistory.unshift(entry); globalHistory = globalHistory.slice(0, 60); }
+      if (idx >= 0) {
+        if (entry.score !== null) globalHistory[idx].score = entry.score;
+        if (entry.reactions !== null && (reactionsTotal(entry.reactions) > 0 || entry.score !== null)) globalHistory[idx].reactions = entry.reactions;
+        globalHistory[idx].ts = entry.ts;
+      } else {
+        if (entry.reactions === null) entry.reactions = emptyReactions();
+        globalHistory.unshift(entry); globalHistory = globalHistory.slice(0, 60);
+      }
       if (urlObj.pathname === '/api/score' && entry.score !== null) {
-        lastScore = { singer: entry.singer, score: entry.score, byName: cleanName(data.byName), ts: entry.ts };
+        lastScore = { singer: entry.singer, score: entry.score, byName: cleanName(data.byName), reactions: entry.reactions, ts: entry.ts };
       }
       res.writeHead(200); res.end(JSON.stringify({ success: true, history: globalHistory, lastScore }));
+    });
+    return;
+  }
+
+  // API Route: Música atual (para atribuir as reações ao cantor)
+  if (urlObj.pathname === '/api/now-playing' && req.method === 'POST') {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    readBody(req).then(data => {
+      if (isHostActive() && data.sessionId !== activeHostSessionId) {
+        res.writeHead(403); res.end(JSON.stringify({ error: 'Só o telão marca a música atual.' }));
+        return;
+      }
+      if (data.action === 'start') {
+        currentPerformance = {
+          artist: String(data.artist || '?').slice(0, 80),
+          track: String(data.track || '?').slice(0, 80),
+          url: String(data.url || '').slice(0, 300),
+          singer: cleanName(data.singer) || 'Anônimo',
+          reactions: emptyReactions(),
+          startedAt: Date.now()
+        };
+        res.writeHead(200); res.end(JSON.stringify({ success: true, nowPlaying: currentPerformance }));
+      } else if (data.action === 'end') {
+        const finished = currentPerformance;
+        currentPerformance = null;
+        res.writeHead(200); res.end(JSON.stringify({ success: true, performance: finished }));
+      } else { res.writeHead(400); res.end(JSON.stringify({ error: 'action start|end' })); }
     });
     return;
   }
@@ -230,11 +280,13 @@ http.createServer((req, res) => {
 
     if (req.method === 'POST') {
       readBody(req).then(data => {
-        if (data.emoji) {
+        let counted = false;
+        if (REACTION_EMOJIS.includes(data.emoji)) {
           recentReactions.push({ emoji: data.emoji, ts: Date.now() });
-          audienceBonusScore += (data.emoji === '❤️' || data.emoji === '🔥' || data.emoji === '👏') ? 2 : (data.emoji === '😭' ? 1 : 0);
+          // Só conta para o cantor se houver música tocando; fora disso é só animação
+          if (currentPerformance) { currentPerformance.reactions[data.emoji]++; counted = true; }
         }
-        res.writeHead(200); res.end(JSON.stringify({ success: true, bonusScore: audienceBonusScore }));
+        res.writeHead(200); res.end(JSON.stringify({ success: true, counted, singer: currentPerformance ? currentPerformance.singer : null, reactions: currentPerformance ? currentPerformance.reactions : null }));
       });
       return;
     }
@@ -243,7 +295,7 @@ http.createServer((req, res) => {
       const now = Date.now();
       const newReactions = recentReactions.filter(r => now - r.ts < 5000);
       recentReactions = []; // drain
-      res.writeHead(200); res.end(JSON.stringify({ reactions: newReactions, bonusScore: audienceBonusScore }));
+      res.writeHead(200); res.end(JSON.stringify({ reactions: newReactions, nowPlaying: currentPerformance }));
       return;
     }
   }
