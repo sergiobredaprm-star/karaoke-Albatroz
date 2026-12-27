@@ -7,6 +7,92 @@ let ytPlayer = null, ytReady = false;
 let currentTheme = localStorage.getItem('kk-theme') || 'neon';
 let serverInfo = { localIp: 'localhost', port: 8765 };
 
+// ── Identidade do aparelho/cantor (27/12/2026) ────────────────────
+let deviceId = localStorage.getItem('kk-device-id');
+if (!deviceId) { deviceId = 'dev_' + Math.random().toString(36).substring(2, 15); localStorage.setItem('kk-device-id', deviceId); }
+let myName = localStorage.getItem('kk-my-name') || '';
+let connectedUsers = [];
+let serverHistory = [];
+let lastScoreSeenTs = 0;
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function pingPresence() {
+  if (!myName) return;
+  try {
+    const r = await fetch('/api/presence', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ deviceId, name: myName }) });
+    if (r.ok) { const d = await r.json(); connectedUsers = d.connected || connectedUsers; renderConnected(); }
+  } catch(e) {}
+}
+function ensureMyName() {
+  if (myName) return true;
+  const n = prompt('🎤 Qual é o seu nome de cantor?\nEle aparece na lista de conectados.');
+  if (n && n.trim()) {
+    myName = n.trim().slice(0, 40);
+    localStorage.setItem('kk-my-name', myName);
+    saveSingerName(myName);
+    pingPresence();
+    return true;
+  }
+  return false;
+}
+function changeMyName() {
+  const n = prompt('🎤 Seu nome de cantor:', myName);
+  if (n && n.trim()) { myName = n.trim().slice(0,40); localStorage.setItem('kk-my-name', myName); pingPresence(); renderConnected(); }
+}
+function renderConnected() {
+  const wrap = document.getElementById('connected-wrap');
+  if (!wrap) return;
+  const list = connectedUsers.length
+    ? connectedUsers.map(u => `<span style="display:inline-block;background:rgba(255,255,255,.06);border:1px solid var(--border);border-radius:99px;padding:4px 12px;margin:2px;font-size:.82rem;font-weight:700">📱 ${esc(u.name)}${u.deviceId===deviceId?' (você)':''}</span>`).join('')
+    : '<span style="color:var(--dim);font-size:.8rem">Nenhum celular conectado ainda.</span>';
+  wrap.innerHTML = `<div style="font-size:.72rem;text-transform:uppercase;letter-spacing:1px;color:var(--sub);margin-bottom:6px">📱 Telefones conectados (${connectedUsers.length})</div>${list}
+    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-ghost" onclick="changeMyName()" style="padding:8px 12px;font-size:.8rem">✏️ Meu nome: ${esc(myName || 'definir')}</button>
+      <button class="btn btn-ghost" id="phone-score-btn" onclick="togglePhoneScore()" style="padding:8px 12px;font-size:.8rem">🎤 Dar nota pelo meu celular</button>
+    </div>
+    <div id="phone-score-status" style="font-size:.78rem;color:var(--sub);margin-top:6px"></div>`;
+}
+// Nota pelo microfone do celular conectado: presença de voz + estabilidade
+// de afinação. Sem melodia de referência do YouTube, é nota aproximada.
+let phoneScore = null;
+async function togglePhoneScore() {
+  const btn = document.getElementById('phone-score-btn');
+  const status = document.getElementById('phone-score-status');
+  if (phoneScore) { // parar e enviar
+    const ps = phoneScore; phoneScore = null;
+    clearInterval(ps.timer); ps.stream.getTracks().forEach(t=>t.stop()); ps.ctx.close();
+    const ratio = ps.frames ? ps.voiced / ps.frames : 0;
+    const stability = ps.pitches.length > 4 ? Math.max(0, 1 - (Math.max(...ps.pitches) - Math.min(...ps.pitches)) / 24) : 0.5;
+    const score = Math.round(Math.min(100, ratio * 125) * 0.8 + stability * 20);
+    const singer = (playlistQueue[0] && playlistQueue[0].singer) || myName || 'Anônimo';
+    try {
+      await fetch('/api/score', { method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ singer, score, byName: myName, artist: playlistQueue[0]?.artist || '?', track: playlistQueue[0]?.track || '?', url: playlistQueue[0]?.url || '' }) });
+      if (status) status.textContent = `🏆 Nota ${score} para ${singer} enviada ao telão!`;
+    } catch(e) { if (status) status.textContent = 'Erro ao enviar a nota.'; }
+    if (btn) btn.textContent = '🎤 Dar nota pelo meu celular';
+    return;
+  }
+  if (!ensureMyName()) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:false, noiseSuppression:false, autoGainControl:false } });
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const analyser = ctx.createAnalyser(); analyser.fftSize = 2048;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    phoneScore = { stream, ctx, frames:0, voiced:0, pitches:[], timer:null };
+    phoneScore.timer = setInterval(() => {
+      analyser.getFloatTimeDomainData(buf);
+      let rms=0; for (let i=0;i<buf.length;i++) rms+=buf[i]*buf[i];
+      rms = Math.sqrt(rms/buf.length);
+      const pitch = autoCorrelate(buf.slice(), ctx.sampleRate);
+      phoneScore.frames++;
+      if (rms > 0.015 && pitch > 0) { phoneScore.voiced++; const m = freqToMidi(pitch); if (m) phoneScore.pitches.push(m); }
+      if (status) status.textContent = `🎤 Ouvindo quem está cantando... toque de novo para fechar a nota (${Math.round(phoneScore.frames/5)}s)`;
+    }, 200);
+    if (btn) btn.textContent = '⏹ Fechar e enviar nota';
+  } catch(e) { alert('Erro ao acessar microfone: ' + e.message); }
+}
+
 async function loadServerInfo() {
   try {
     const r = await fetch('/api/server-info');
@@ -85,9 +171,18 @@ function renderSingersDatalist() {
     datalist.innerHTML = savedSingers.map(s => `<option value="${s}">`).join('');
   }
 }
+function mergedHistory() {
+  const seen = new Set(); const out = [];
+  for (const e of [...serverHistory, ...getHistory()]) {
+    const k = (e.url||'') + '|' + (e.singer||'') + '|' + (e.score ?? '');
+    if (seen.has(k)) continue; seen.add(k); out.push(e);
+  }
+  return out;
+}
 function renderHistory() {
   const wrap = document.getElementById('history-wrap');
-  const h = getHistory();
+  if (!wrap) return;
+  const h = mergedHistory();
   
   // Extract unique values for inputs datalists (choices dropdowns)
   const uniqueArtists = [...new Set(h.map(e => e.artist).filter(a => a && a !== '?'))];
@@ -105,9 +200,10 @@ function renderHistory() {
 
   // Keep the visual list elegant by only showing the 6 most recent songs
   const visualH = h.slice(0, 6);
-  if (!visualH.length) { 
-    wrap.innerHTML = '<span style="color:var(--dim);font-size:.8rem">Nenhuma música ainda.</span>'; 
-    return; 
+  if (!visualH.length) {
+    wrap.innerHTML = '<span style="color:var(--dim);font-size:.8rem">Nenhuma música ainda.</span>';
+    renderRanking();
+    return;
   }
   wrap.innerHTML = visualH.map((e,i) => `
     <div class="history-pill" onclick="loadHistory(${i})" title="${e.url}">
@@ -122,7 +218,7 @@ function renderHistory() {
 function renderRanking() {
   const wrap = document.getElementById('ranking-wrap');
   if(!wrap) return;
-  const h = getHistory().filter(e => e.score !== null).sort((a,b) => b.score - a.score);
+  const h = mergedHistory().filter(e => e.score !== null && e.score !== undefined).sort((a,b) => b.score - a.score);
   if(!h.length) { 
     wrap.innerHTML = '<span style="color:var(--dim);font-size:.8rem">Nenhuma nota ainda.</span>'; 
     return; 
@@ -196,8 +292,10 @@ async function confirmHistoryAdd() {
       artist: selectedHistoryItem.artist, 
       track: selectedHistoryItem.track, 
       url: selectedHistoryItem.url, 
-      singer: singer, 
-      rounds: rounds 
+      singer: singer,
+      rounds: rounds,
+      ownerId: deviceId,
+      ownerName: myName
     })
   });
   
@@ -287,6 +385,8 @@ async function requestMicPermission() {
 // ── Start Karaoke ─────────────────────────────────────────────────
 async function startKaraoke() {
   hideErr();
+  // Cantor (controle remoto) não inicia: só o telão comanda a tela
+  if (isRemoteMode && !weAreHost) { showErr('📱 Você está como cantor: quem inicia é o telão. Sua música já está na fila!'); return; }
   
   // Solicita tela cheia imediatamente no clique do usuário
   const playerWrap = document.getElementById('player-wrap');
@@ -335,6 +435,7 @@ async function startKaraoke() {
 
   let singer = document.getElementById('inp-singer') ? document.getElementById('inp-singer').value.trim() : '';
   saveHistory({ artist: artist||'?', track: track||'?', url, score:null, singer: singer||'Anônimo' });
+  fetch('/api/history', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ artist: artist||'?', track: track||'?', url, singer: singer||'Anônimo', score:null }) }).catch(()=>{});
   setStartBtn('🎵 Iniciar Karaokê');
 }
 
@@ -1083,7 +1184,16 @@ async function syncQueue() {
     if (r.ok) {
       const data = await r.json();
       playlistQueue = data.queue;
+      connectedUsers = data.connected || [];
+      serverHistory = data.history || [];
       renderQueue();
+      renderConnected();
+      renderHistory();
+      if (data.lastScore && data.lastScore.ts > lastScoreSeenTs) {
+        const first = lastScoreSeenTs === 0;
+        lastScoreSeenTs = data.lastScore.ts;
+        if (!first && weAreHost) flashFeedback(`🏆 ${data.lastScore.singer}: ${data.lastScore.score} pts`);
+      }
       
       const btn = document.getElementById('remote-toggle-btn');
       
@@ -1246,8 +1356,9 @@ async function syncQueue() {
             if (!document.getElementById('inp-singer')) {
               actionWrap.style.flexDirection = 'column';
               actionWrap.innerHTML = `
-                <input id="inp-singer" placeholder="👤 Seu nome (quem vai cantar)" list="singers-list" style="width:100%;padding:10px 14px;background:rgba(0,0,0,0.35);color:var(--text);border:1px solid var(--c2);border-radius:10px;font-size:0.9rem;outline:none;box-sizing:border-box;"/>
+                <input id="inp-singer" placeholder="👤 Quem vai cantar? (pode ser outra pessoa)" value="${esc(myName)}" list="singers-list" style="width:100%;padding:10px 14px;background:rgba(0,0,0,0.35);color:var(--text);border:1px solid var(--c2);border-radius:10px;font-size:0.9rem;outline:none;box-sizing:border-box;"/>
                 <button class="btn btn-primary" id="add-queue-btn" onclick="addToQueue()" style="width:100%;padding:14px;" title="Adicionar música à fila global">➕ Enviar para a TV</button>
+                <button class="btn btn-primary" id="start-btn" disabled style="width:100%;padding:14px;opacity:.45" title="Só o telão inicia">🎵 Iniciar Karaokê (só no telão)</button>
               `;
             }
             
@@ -1320,13 +1431,12 @@ async function addToQueue() {
   const rounds = roundsEl ? roundsEl.value.trim() : '1';
   
   if (!singer) { showErr('⚠️ Informe o Nome do Participante!'); return; }
-  
+  if (!ensureMyName()) { showErr('⚠️ Informe seu nome de cantor para conectar.'); return; }
   saveSingerName(singer);
-  
   await fetch('/api/queue', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ artist: artist || '?', track: track || '?', url, singer: singer || '', rounds: rounds || '1' })
+    body: JSON.stringify({ artist: artist || '?', track: track || '?', url, singer: singer || '', rounds: rounds || '1', ownerId: deviceId, ownerName: myName })
   });
   
   await syncQueue();
@@ -1340,7 +1450,8 @@ async function addToQueue() {
 }
 
 async function removeFromQueue(id) {
-  await fetch(`/api/queue?id=${id}`, { method: 'DELETE' });
+  const r = await fetch(`/api/queue?id=${id}&deviceId=${encodeURIComponent(deviceId)}&sessionId=${encodeURIComponent(hostSessionId)}`, { method: 'DELETE' });
+  if (r.status === 403) showErr('⚠️ Só quem pediu essa música ou o telão pode removê-la.');
   await syncQueue();
 }
 
@@ -1351,10 +1462,17 @@ function renderQueue() {
   
   const startBtn = document.getElementById('start-btn');
   if (startBtn) {
-    if (playlistQueue.length > 0) {
+    // Cantor vê o botão inativo; só o telão inicia
+    if (isRemoteMode && !weAreHost) {
       startBtn.style.display = 'block';
+      startBtn.disabled = true;
+      startBtn.style.opacity = '0.45';
+      startBtn.textContent = '🎵 Iniciar Karaokê (só no telão)';
     } else {
-      startBtn.style.display = 'none';
+      startBtn.disabled = false;
+      startBtn.style.opacity = '1';
+      startBtn.textContent = '🎵 Iniciar Karaokê';
+      startBtn.style.display = playlistQueue.length > 0 ? 'block' : 'none';
     }
   }
   
@@ -1368,10 +1486,10 @@ function renderQueue() {
       <div class="queue-info">
         <div class="queue-title">${e.track}</div>
         <div class="queue-artist">${e.artist}</div>
-        ${e.singer ? `<div style="font-size:.72rem;color:var(--c2);font-weight:700;margin-top:2px">👤 ${e.singer} (Rodadas: ${e.rounds || '1'})</div>` : ''}
+        ${e.singer ? `<div style="font-size:.72rem;color:var(--c2);font-weight:700;margin-top:2px">👤 Canta: ${esc(e.singer)} (Rodadas: ${esc(e.rounds || '1')})${e.ownerName && e.ownerName !== e.singer ? ` · pedido por 📱 ${esc(e.ownerName)}` : ''}</div>` : ''}
       </div>
       <div class="queue-actions">
-        <button class="queue-remove" onclick="removeFromQueue(${e.id})" title="Remover da fila">✕</button>
+        ${(weAreHost || (e.ownerId && e.ownerId === deviceId)) ? `<button class="queue-remove" onclick="removeFromQueue(${e.id})" title="Remover da fila">✕</button>` : ''}
       </div>
     </div>
   `).join('');
@@ -1514,7 +1632,7 @@ async function playNextInQueue() {
   
   let nextSong = null;
   try {
-    const r = await fetch('/api/queue/pop', { method: 'POST' });
+    const r = await fetch('/api/queue/pop', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ sessionId: hostSessionId }) });
     nextSong = await r.json();
   } catch(e) {
     console.error("Queue pop error:", e);
@@ -1559,6 +1677,8 @@ function showResult() {
   
   // update history score
   const h=getHistory(); if(h.length){h[0].score=s;localStorage.setItem('kk-history',JSON.stringify(h));}
+  if (h.length) fetch('/api/history', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ artist:h[0].artist, track:h[0].track, url:h[0].url, singer:h[0].singer, score:s }) }).catch(()=>{});
+  renderHistory();
   
   // Tournament Integration
   const tourSection = document.getElementById('tour-result-section');
@@ -2206,7 +2326,13 @@ function startConfetti() {
   applyTheme(currentTheme);
   renderHistory();
   renderQueue();
+  renderConnected();
   syncQueue();
+  pingPresence();
+  setInterval(pingPresence, 4000);
+  if (new URLSearchParams(window.location.search).get('remote') === 'true') {
+    setTimeout(() => { ensureMyName(); pingPresence(); }, 800);
+  }
 
   // Mover overlays para dentro do player-wrap para que continuem visíveis durante o modo Tela Cheia contínuo
   const pWrap = document.getElementById('player-wrap');

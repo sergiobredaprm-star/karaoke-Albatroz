@@ -51,6 +51,19 @@ let tournamentState = {
 let recentReactions = [];
 let audienceBonusScore = 0;
 
+// Connected phones (cantores) + shared history/score (27/12/2026)
+let connectedUsers = {}; // deviceId -> { name, lastSeen }
+let globalHistory = [];  // { artist, track, url, singer, score, ts }
+let lastScore = null;    // { singer, score, byName, ts }
+function pruneConnected() {
+  const now = Date.now();
+  for (const id of Object.keys(connectedUsers)) {
+    if (now - connectedUsers[id].lastSeen > 15000) delete connectedUsers[id];
+  }
+  return Object.entries(connectedUsers).map(([deviceId, u]) => ({ deviceId, name: u.name }));
+}
+function cleanName(v) { return String(v || '').trim().slice(0, 40); }
+
 function readBody(req) {
   return new Promise((resolve) => {
     let body = '';
@@ -118,25 +131,35 @@ http.createServer((req, res) => {
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
 
     if (urlObj.pathname === '/api/queue/pop' && req.method === 'POST') {
-      const popped = globalQueue.shift() || null;
-      res.writeHead(200); res.end(JSON.stringify(popped));
+      readBody(req).then(data => {
+        // Só o telão ativo pode avançar a fila (cantor não para/troca a música)
+        if (isHostActive() && data.sessionId !== activeHostSessionId) {
+          res.writeHead(403); res.end(JSON.stringify({ error: 'Só o telão pode iniciar/avançar a fila.' }));
+          return;
+        }
+        const popped = globalQueue.shift() || null;
+        res.writeHead(200); res.end(JSON.stringify(popped));
+      });
       return;
     }
 
     if (urlObj.pathname === '/api/queue') {
       if (req.method === 'GET') {
-        res.writeHead(200); res.end(JSON.stringify({ 
-          queue: globalQueue, 
-          hostActive: isHostActive(), 
+        res.writeHead(200); res.end(JSON.stringify({
+          queue: globalQueue,
+          hostActive: isHostActive(),
           activeHostSessionId: activeHostSessionId,
-          tournament: tournamentState 
+          tournament: tournamentState,
+          connected: pruneConnected(),
+          history: globalHistory,
+          lastScore: lastScore
         }));
         return;
       }
       if (req.method === 'POST') {
         readBody(req).then(data => {
           if (data.url) {
-            globalQueue.push({ id: nextQueueId++, artist: data.artist||'?', track: data.track||'?', url: data.url, singer: data.singer||'', rounds: data.rounds||'1' });
+            globalQueue.push({ id: nextQueueId++, artist: data.artist||'?', track: data.track||'?', url: data.url, singer: cleanName(data.singer), rounds: data.rounds||'1', ownerId: String(data.ownerId||'').slice(0,64), ownerName: cleanName(data.ownerName) });
           }
           res.writeHead(200); res.end(JSON.stringify({ success: true }));
         });
@@ -144,11 +167,58 @@ http.createServer((req, res) => {
       }
       if (req.method === 'DELETE') {
         const id = parseInt(urlObj.searchParams.get('id'), 10);
+        const deviceId = urlObj.searchParams.get('deviceId') || '';
+        const sessionId = urlObj.searchParams.get('sessionId') || '';
+        const item = globalQueue.find(q => q.id === id);
+        const isHost = isHostActive() && sessionId === activeHostSessionId;
+        const isOwner = item && item.ownerId && item.ownerId === deviceId;
+        if (item && !isHost && !isOwner) {
+          res.writeHead(403); res.end(JSON.stringify({ error: 'Só quem pediu a música ou o telão pode removê-la.' }));
+          return;
+        }
         globalQueue = globalQueue.filter(q => q.id !== id);
         res.writeHead(200); res.end(JSON.stringify({ success: true }));
         return;
       }
     }
+  }
+
+  // API Route: Presence (nome do cantor ao conectar + lista de conectados)
+  if (urlObj.pathname === '/api/presence' && req.method === 'POST') {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    readBody(req).then(data => {
+      const deviceId = String(data.deviceId || '').slice(0, 64);
+      const name = cleanName(data.name);
+      if (deviceId && name) connectedUsers[deviceId] = { name, lastSeen: Date.now() };
+      res.writeHead(200); res.end(JSON.stringify({ success: true, connected: pruneConnected() }));
+    });
+    return;
+  }
+
+  // API Route: Shared history + score from a connected phone's microphone
+  if ((urlObj.pathname === '/api/history' || urlObj.pathname === '/api/score') && req.method === 'POST') {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    readBody(req).then(data => {
+      const entry = {
+        artist: String(data.artist || '?').slice(0, 80),
+        track: String(data.track || '?').slice(0, 80),
+        url: String(data.url || '').slice(0, 300),
+        singer: cleanName(data.singer) || 'Anônimo',
+        score: (data.score === null || data.score === undefined) ? null : Math.max(0, Math.min(100, Math.round(Number(data.score) || 0))),
+        ts: Date.now()
+      };
+      // Atualiza a entrada mais recente da mesma música/cantor em vez de duplicar
+      const idx = globalHistory.findIndex(e => e.url === entry.url && e.singer === entry.singer);
+      if (idx >= 0) { if (entry.score !== null) globalHistory[idx].score = entry.score; globalHistory[idx].ts = entry.ts; }
+      else { globalHistory.unshift(entry); globalHistory = globalHistory.slice(0, 60); }
+      if (urlObj.pathname === '/api/score' && entry.score !== null) {
+        lastScore = { singer: entry.singer, score: entry.score, byName: cleanName(data.byName), ts: entry.ts };
+      }
+      res.writeHead(200); res.end(JSON.stringify({ success: true, history: globalHistory, lastScore }));
+    });
+    return;
   }
 
   // API Route: Live Audience Reactions
