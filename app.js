@@ -23,6 +23,16 @@ function formatReactions(r) {
     .sort((a,b) => (r[b]-r[a]) || (REACTION_ORDER.indexOf(a)-REACTION_ORDER.indexOf(b)))
     .map(e => `${e} ${r[e]}`).join(' · ');
 }
+const REACTION_LABELS = {'👑':'Rei','❤️':'Amei','🔥':'Fogo','👏':'Palmas','😭':'Choro','😴':'Sono'};
+// Reações como bolhas grandes (emoji + número), sem quebrar feio na TV/celular
+function reactionChips(r, small) {
+  const items = REACTION_ORDER.filter(e => r && r[e] > 0)
+    .sort((a,b) => (r[b]-r[a]) || (REACTION_ORDER.indexOf(a)-REACTION_ORDER.indexOf(b)));
+  if (!items.length) return '';
+  return `<div class="reaction-chips${small ? ' small' : ''}">` + items.map(e =>
+    `<div class="reaction-chip"><span class="rc-emoji">${e}</span><span class="rc-count">${r[e]}</span><span class="rc-label">${REACTION_LABELS[e] || ''}</span></div>`
+  ).join('') + '</div>';
+}
 function notifyNowPlaying(action, song) {
   return fetch('/api/now-playing', { method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ action, sessionId: hostSessionId, ...(song || {}) }) })
@@ -227,7 +237,7 @@ function renderHistory() {
     <div class="history-pill" onclick="loadHistory(${i})" title="${esc(e.url)}">
       🎵 <span>${esc(e.artist)} - ${esc(e.track)}${e.singer ? ` · 🎤 ${esc(e.singer)}` : ''}</span>
       ${e.score ? `<span style="color:var(--c2);font-size:.7rem">${e.score}pts</span>` : ''}
-      ${reactionsTotal(e.reactions) ? `<span style="font-size:.72rem">${formatReactions(e.reactions)}</span>` : ''}
+      ${reactionsTotal(e.reactions) ? reactionChips(e.reactions, true) : ''}
       <span class="del" onclick="event.stopPropagation();deleteHistory(${i})">✕</span>
     </div>`).join('');
     
@@ -254,14 +264,14 @@ function renderRanking() {
   }
   const totalsHtml = Object.entries(totals)
     .sort((a,b) => reactionsTotal(b[1]) - reactionsTotal(a[1]))
-    .map(([name, r]) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.1);border-radius:10px;margin-bottom:6px"><b>🎤 ${esc(name)}</b><span>${formatReactions(r)}</span></div>`).join('');
+    .map(([name, r]) => `<div style="padding:10px 12px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.1);border-radius:14px;margin-bottom:8px"><div style="font-weight:900;font-size:1.05rem;margin-bottom:7px">🎤 ${esc(name)}</div>${reactionChips(r, true)}</div>`).join('');
   wrap.innerHTML = (totalsHtml ? `<div style="font-size:.72rem;text-transform:uppercase;letter-spacing:1px;color:var(--sub);margin-bottom:6px">🙌 Reações da plateia por cantor</div>${totalsHtml}<div style="height:10px"></div>` : '') + h.map((e, i) => `
     <div style="display:flex; align-items:center; gap:12px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.1); border-radius:10px; padding:10px; margin-bottom:8px;">
       <div style="font-size:1.6rem; font-weight:900; color:${i===0?'#ffd54f':i===1?'#b0bec5':i===2?'#ff8a65':'var(--dim)'}; width:40px; text-align:center;">#${i+1}</div>
       <div style="flex:1; overflow:hidden;">
         <div style="font-weight:800; color:var(--text); font-size:1rem; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;">${esc(e.singer || 'Anônimo')} ${e.score !== null && e.score !== undefined ? `<span style="color:var(--c2); margin-left:6px;">${e.score} pts</span>` : ''}</div>
         <div style="font-size:0.8rem; color:var(--sub); white-space:nowrap; text-overflow:ellipsis; overflow:hidden;">🎵 ${esc(e.track)} <span style="opacity:0.6">(${esc(e.artist)})</span></div>
-        ${reactionsTotal(e.reactions) ? `<div style="font-size:0.85rem; margin-top:2px;">${formatReactions(e.reactions)}</div>` : ''}
+        ${reactionsTotal(e.reactions) ? `<div style="margin-top:6px">${reactionChips(e.reactions, true)}</div>` : ''}
       </div>
     </div>
   `).join('');
@@ -1707,12 +1717,22 @@ async function showResult() {
   document.getElementById('res-emoji').textContent=emoji;
   document.getElementById('res-stars').textContent=stars;
   document.getElementById('res-rank').textContent=rank;
-  document.getElementById('res-sub').innerHTML=`Linhas cantadas: <b>${sungLines}</b> | Combo máx: <b>${maxCombo}</b> | Erros: <b>${missedLines}</b>`;
+  document.getElementById('res-sub').innerHTML=`<span class="result-stat">🎵 Linhas cantadas <b>${sungLines}</b></span><span class="result-stat">🔥 Combo máx <b>${maxCombo}</b></span><span class="result-stat">Erros <b>${missedLines}</b></span>`;
   // Resumo de reações da plateia (não mexe na nota)
   const ended = await notifyNowPlaying('end');
   const reactions = (ended && ended.performance && ended.performance.reactions) || {};
   const resReactions = document.getElementById('res-reactions');
-  if (resReactions) resReactions.textContent = reactionsTotal(reactions) ? `🙌 Reações da plateia: ${formatReactions(reactions)}` : '';
+  if (resReactions) resReactions.innerHTML = reactionsTotal(reactions)
+    ? `<div class="res-reactions-title">🙌 Reações da plateia</div>${reactionChips(reactions)}` : '';
+  // Cantor e música em destaque (leitura de longe na TV)
+  const perf = (ended && ended.performance) || {};
+  const lastHist = getHistory()[0] || {};
+  const resSinger = document.getElementById('res-singer');
+  const resSong = document.getElementById('res-song');
+  const singerName = perf.singer || lastHist.singer || '';
+  const songName = [perf.artist || lastHist.artist, perf.track || lastHist.track].filter(x => x && x !== '?').join(' — ');
+  if (resSinger) resSinger.textContent = singerName ? `🎤 ${singerName}` : '';
+  if (resSong) resSong.textContent = songName ? `🎵 ${songName}` : '';
 
   // update history score + reactions
   const h=getHistory(); if(h.length){h[0].score=s;h[0].reactions=reactions;localStorage.setItem('kk-history',JSON.stringify(h));}
